@@ -193,6 +193,12 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
+# dbt 
+target/
+dbt_packages/
+package-lock.yml
+
 # env 
 devbox.lock
 uv.lock
+.DS_Store

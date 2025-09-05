@@ -1,0 +1,78 @@
+name: Deploy dbt
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  main:
+    name: main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set dbt variables based on environment
+        run: |
+          echo "DBT_TARGET=${{ needs.extract-environment-name.outputs.environment }}" >> $GITHUB_ENV
+          echo "DBT_PROJECT_ID"=${{ secrets.DBT_PROJECT_ID }} >> $GITHUB_ENV
+          echo "DBT_GCP_SA_KEYFILE"=${{ secrets.DBT_GCP_SA_KEYFILE }} >> $GITHUB_ENV
+
+      - name: Check out code
+        uses: actions/checkout@v3
+
+      - uses: actions/setup-python@v2
+        with:
+          python-version: "3.8.x"
+
+      - name: Authenticate using service account
+        run: 'echo "$KEYFILE" > ./dbt-service-account.json'
+        shell: bash
+        env:
+          KEYFILE: ${{ env.DBT_GCP_SA_KEYFILE }}
+
+      - name: Install dependencies
+        working-directory: ${{ env.DBT_DIRECTORY }}
+        run: |
+          pip install -r requirements.txt
+          dbt deps
+
+      - name: Compile dbt models
+        working-directory: ${{ env.DBT_DIRECTORY }}
+        run: dbt compile --profiles-dir ./
+
+      - name: Check dbt models
+        working-directory: ${{ env.DBT_DIRECTORY }}
+        run: sqlfluff lint
+
+      - name: Check source freshness
+        working-directory: ${{ env.DBT_DIRECTORY }}
+        run: dbt source freshness --profiles-dir ${{ env.DBT_PROFILES_DIR }}
+
+      - name: Run dbt models
+        working-directory: ${{ env.DBT_DIRECTORY }}
+        run: dbt run --profiles-dir ${{ env.DBT_PROFILES_DIR }}
+
+      - name: Test dbt models
+        working-directory: ${{ env.DBT_DIRECTORY }}
+        if: always()
+        run: dbt test --profiles-dir ${{ env.DBT_PROFILES_DIR }}
+
+      - name: Generate Docs
+        working-directory: ${{ env.DBT_DIRECTORY }}
+        run: |
+          dbt docs generate --profiles-dir ./
+        env:
+          DBT_LOCATION: EU
+
+      - name: Publish docs to GCS
+        run: |
+          python utils/publish_docs.py
+        env:
+          DBT_PROJECT_DIR: "./"
+          DBT_FOLDER: ${{ env.DBT_DIRECTORY }}
